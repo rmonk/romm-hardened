@@ -28,7 +28,7 @@ The entrypoint, CMD, ENV, volumes, ports and layout come from the base image unc
 `scripts/prepare.sh` reads upstream's `docker/Dockerfile` at the same tag for the pins the overlay needs (Alpine
 version, uv version, mod_zip commit) and checks anchors that the overlay relies on: production stage on the official
 nginx Alpine image, mod_zip copied in, venv at `/src/.venv`, ScreenScraper credentials baked as `ENV`, `full-image`
-as the published target. If an anchor is missing, the build fails rather than shipping something that only looks
+as the published target, s6-overlay and its world-writable `/run`. If an anchor is missing, the build fails rather than shipping something that only looks
 hardened.
 
 ## Python floors
@@ -37,12 +37,7 @@ hardened.
 with the venv's interpreter. Like grimmory-hardened's Gradle floors, a floor only ever raises a version. Once upstream
 ships the floor or newer, the build log reports `no-op (remove this floor)`; delete the line then.
 
-| Package | Floor | Why |
-|---|---|---|
-| `authlib` | 1.9.1 (< 1.10) | CVE-2026-96760 (critical, JWS signature bypass) + 3 HIGH; OIDC login. Upstream master moved to `~=1.9.1` |
-| `dnspython` | 2.9.2 (< 3) | 2 HIGH; used by `email-validator` |
-| `oauthlib` | 4.0.1 (< 5) | 2 HIGH; used by `requests-oauthlib` (apprise notifiers), which accepts `oauthlib>=3` |
-| `joserfc` | 1.7.6 (< 1.8) | CVE-2026-119284 (medium); inside romm's own `~= 1.7.5` pin |
+No floors are set at the moment: 5.5.1 ships the fixed `authlib`, `dnspython`, `oauthlib` and `joserfc` itself.
 
 Floors resolve only against releases at least 14 days old (`uv --exclude-newer`; `COOLOFF_DAYS` in
 `scripts/prepare.sh`). If a floor's fix is newer than that, the build fails at the floors step until it ages in.
@@ -80,6 +75,10 @@ amd64 only.
 - the floored packages import, pip is gone, and RAHasher, rom-converto, 7z, node and bsdtar are present
 - ScreenScraper developer credentials are still set (checked for presence only, never printed)
 - a restart with the same volumes keeps the user, with no tracebacks in the logs
+- it starts non-root without capabilities, and as uid 18080 with a read-only root (the way futomaki runs it)
+
+With a read-only root, romm 5.5+ needs a writable `/run` without `noexec` for s6-overlay. podman's `--read-only`
+mounts one by itself; with docker add `--tmpfs /run:exec,mode=1777`. Don't use `--init`.
 
 ## Local build
 
