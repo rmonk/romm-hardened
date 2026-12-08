@@ -50,6 +50,9 @@ RUN set -eux; \
     pyver="$(/src/.venv/bin/python -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"; \
     rm -rf /usr/local/lib/python${pyver}/site-packages/pip /usr/local/lib/python${pyver}/site-packages/pip-*.dist-info \
            /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip${pyver}; \
+    # Upstream ships /run world-writable: without it s6-overlay can't start as a non-root user
+    # under no-new-privileges. A package upgrade must not undo that.
+    chmod 1777 /run; \
     nginx -v
 
 RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
@@ -94,6 +97,7 @@ LABEL org.opencontainers.image.version=$HARDENED_VERSION \
       org.romm-hardened.upstream-digest=$UPSTREAM_DIGEST
 
 # Upstream's image has no health check. /api/heartbeat goes through nginx to the backend, so it
-# covers the whole stack; the start period allows for the migrations on first start.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+# covers the whole stack. The long start period keeps a restart-on-unhealthy policy from
+# interrupting the database migrations on the first start of a new release (5.5.0 has long ones).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=600s --retries=3 \
   CMD curl -fsS -o /dev/null http://127.0.0.1:8080/api/heartbeat || exit 1

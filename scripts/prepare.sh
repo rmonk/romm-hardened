@@ -38,8 +38,10 @@ need() {  # need <description> <extended regex>: the line must occur exactly onc
 arg() { sed -nE "s/^ARG $1=([^[:space:]]+).*/\1/p" "$df"; }
 
 need "production stage on official nginx alpine" '^FROM nginx:\$\{NGINX_VERSION\}-alpine\$\{ALPINE_VERSION\}.* AS production-stage$'
-need "mod_zip module copied in"                  '^COPY --from=nginx-build \./nginx/objs/ngx_http_zip_module\.so /usr/lib/nginx/modules/$'
+need "mod_zip module copied in"                  '^COPY --from=nginx-build /nginx/objs/ngx_http_zip_module\.so /usr/lib/nginx/modules/$'
 need "mod_zip commit pin"                         '^ARG NGINX_MOD_ZIP_COMMIT=[0-9a-f]{40}$'
+need "s6-overlay copied in"                      '^COPY --from=s6-overlay-fetch /s6-overlay/ /$'
+need "world-writable /run for non-root s6"       '^RUN chmod 1777 /run$'
 need "venv at /src/.venv"                         '^COPY --from=backend-build /src/\.venv /src/\.venv$'
 need "python copied from python image"            '^COPY --from=python-runtime /usr/local/lib/python\$\{PYTHON_VERSION\} '
 need "ScreenScraper dev creds baked as ENV"       '^ENV SCREENSCRAPER_DEV_ID=\$\{SCREENSCRAPER_DEV_ID\}$'

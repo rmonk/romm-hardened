@@ -7,6 +7,7 @@
 #   * upstream's ScreenScraper developer credentials are still set (not printed)
 #   * a restart with the same volumes keeps the user
 #   * it also starts as a non-root user with no capabilities (fresh volumes)
+#   * and the way futomaki runs it: uid 18080 (not in the image), read-only root, tmpfs /run
 #
 # Usage: scripts/smoke-test.sh <image>      (DOCKER=podman to use podman; needs curl + jq)
 set -euo pipefail
@@ -29,7 +30,7 @@ cleanup() {
   rc=$?
   if [ $rc -ne 0 ]; then echo "--- romm logs ---"; $docker logs --tail 80 "$name" 2>&1 || true; fi
   $docker rm -f "$name" "$db" >/dev/null 2>&1 || true
-  $docker volume rm -f "$name-db" "$name-romm" "$name-redis" "$name-nr-romm" "$name-nr-redis" >/dev/null 2>&1 || true
+  $docker volume rm -f "$name-db" "$name-romm" "$name-redis" "$name-nr-romm" "$name-nr-redis" "$name-ro-romm" "$name-ro-redis" >/dev/null 2>&1 || true
   $docker network rm "$net" >/dev/null 2>&1 || true
   rm -f "$jar"
   exit $rc
@@ -127,4 +128,15 @@ start "$name-nr" --user 1000:1000 --cap-drop ALL --security-opt no-new-privilege
 $docker exec "$name" sh -c 'nginx -T 2>/dev/null | grep -q "listen 8080"' || fail "non-root: romm's nginx config not rendered"
 grep -qE 'Traceback|emerg' <<<"$($docker logs "$name" 2>&1)" && fail "non-root: errors in logs"
 echo "smoke: non-root start with no capabilities OK"
+
+# As futomaki runs it: a uid the image doesn't know, read-only root. s6-overlay needs /run
+# writable and exec (podman mounts one by itself with --read-only, docker doesn't).
+$docker rm -f "$name" >/dev/null
+start "$name-ro" --user 18080:18080 --cap-drop ALL --security-opt no-new-privileges --read-only -e HOME=/tmp \
+  --tmpfs /tmp:mode=1777 --tmpfs /run:exec,mode=1777 --tmpfs /etc/nginx/conf.d:mode=1777 \
+  --tmpfs /romm/resources:mode=1777 --tmpfs /romm/library:mode=1777 --tmpfs /romm/assets:mode=1777 \
+  --tmpfs /romm/config:mode=1777
+[ "$($docker exec "$name" id -u)" = 18080 ] || fail "read-only: not running as uid 18080"
+grep -qE 'Traceback|emerg|fatal' <<<"$($docker logs "$name" 2>&1)" && fail "read-only: errors in logs"
+echo "smoke: read-only start as uid 18080 OK"
 echo "smoke: PASS"
