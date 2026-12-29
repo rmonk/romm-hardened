@@ -35,9 +35,11 @@ jobs:
 
       - name: Prepare hardened build context
         id: prep
+        shell: bash   # adds pipefail, so `| tee` keeps the exit code
         run: |
           upstream="$(tr -d '[:space:]' < UPSTREAM_VERSION)"
-          ./scripts/prepare.sh "$upstream"
+          mkdir -p reports
+          ./scripts/prepare.sh "$upstream" 2>&1 | tee reports/prepare.log
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
           {
@@ -51,6 +53,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build (amd64, loaded locally for scanning)
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: build/src
@@ -67,6 +70,7 @@ jobs:
             ${{ env.IMAGE }}:latest-hardened
 
       - name: Trivy full report
+        id: scan
         run: |
           mkdir -p reports
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/reports:/reports" \
@@ -77,14 +81,19 @@ jobs:
             | tee reports/trivy.txt
 
       - name: Trivy gate (fail on fixable CRITICAL/HIGH)
+        id: gate
+        shell: bash
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$PWD/.trivyignore.yaml:/.trivyignore.yaml:ro" \
+            -v "$PWD/.trivyignore.yaml:/.trivyignore.yaml:ro" -v "$PWD/reports:/reports" \
             "$TRIVY_IMAGE" image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
-            --ignorefile /.trivyignore.yaml --exit-code 1 "$IMAGE:latest-hardened"
+            --ignorefile /.trivyignore.yaml --exit-code 1 \
+            --format json --output /reports/gate.json "$IMAGE:latest-hardened" 2>&1 | tee reports/gate.log
 
       - name: Smoke test
-        run: ./scripts/smoke-test.sh "$IMAGE:latest-hardened"
+        id: smoke
+        shell: bash
+        run: ./scripts/smoke-test.sh "$IMAGE:latest-hardened" 2>&1 | tee reports/smoke.log
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -120,3 +129,14 @@ jobs:
       - name: Ping Healthchecks.io
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && env.HC_PING_URL != ''
         run: curl -fsS -m 10 --retry 3 "$HC_PING_URL" > /dev/null
+
+      # Puts the reason (CVE and package, smoke test line, ...) on the run page.
+      - name: Explain the failure
+        if: failure()
+        env:
+          PREPARE: ${{ steps.prep.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          GATE: ${{ steps.gate.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+        run: ./scripts/explain-failure.sh reports
